@@ -53,6 +53,11 @@ struct Cli {
     #[arg(long, conflicts_with = "format")]
     json: bool,
 
+    /// Group the commits by day and then by repository, or by repository and
+    /// then by day. Markdown and short output; the JSON is per repository
+    #[arg(long, value_enum, default_value_t = GroupBy::Day)]
+    group_by: GroupBy,
+
     /// Write the report to this file instead of printing it
     #[arg(short, long, value_name = "FILE")]
     output: Option<PathBuf>,
@@ -76,6 +81,21 @@ enum Format {
     Markdown,
     Json,
     Short,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum GroupBy {
+    Day,
+    Repo,
+}
+
+impl From<GroupBy> for render::GroupBy {
+    fn from(group_by: GroupBy) -> Self {
+        match group_by {
+            GroupBy::Day => render::GroupBy::Day,
+            GroupBy::Repo => render::GroupBy::Repo,
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -169,7 +189,7 @@ fn main() -> ExitCode {
         repos: reports,
     };
     let text = match format {
-        Format::Markdown => render::markdown(&report),
+        Format::Markdown => render::markdown(&report, cli.group_by.into()),
         Format::Json => render::json(&report),
         Format::Short => {
             // The other formats carry warnings in the report; here they would
@@ -179,7 +199,7 @@ fn main() -> ExitCode {
                     eprintln!("didwhat: {}: {warning}", repo.name);
                 }
             }
-            let text = render::short(&report);
+            let text = render::short(&report, cli.group_by.into());
             if text.is_empty() {
                 eprintln!("didwhat: no commits in this period");
             }

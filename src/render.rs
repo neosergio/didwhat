@@ -7,27 +7,41 @@ use crate::report::Report;
 /// Uncommitted changes listed per repository before the rest is summarized.
 const MAX_CHANGES: usize = 20;
 
-/// One day of the report: repository name -> [(commit, is it yours)].
-type Day<'a> = BTreeMap<&'a str, Vec<(&'a Commit, bool)>>;
+/// A commit as listed: (commit, is it yours).
+type Entry<'a> = (&'a Commit, bool);
+
+/// A section of the report (a day, or a repository) and its subsections
+/// (repositories, or days), each with its commits, all in display order.
+type Groups<'a> = Vec<(&'a str, Vec<(&'a str, Vec<Entry<'a>>)>)>;
+
+/// How the commits are grouped: by day and then by repository, or by
+/// repository and then by day. Days are newest first, repositories by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum GroupBy {
+    #[default]
+    Day,
+    Repo,
+}
 
 pub fn json(report: &Report) -> String {
     serde_json::to_string_pretty(report).expect("a report always serializes")
 }
 
-/// The report as Markdown: newest day first, then each repository that had
-/// activity that day, then that day's commits in the order they were made.
-pub fn markdown(report: &Report) -> String {
+/// The report as Markdown: a section per day (or per repository), a
+/// subsection per repository (or day) with activity, then the commits in the
+/// order they were made.
+pub fn markdown(report: &Report, group_by: GroupBy) -> String {
     let mut out = String::new();
     header(&mut out, report);
 
-    let days = by_day(report);
-    if days.is_empty() {
+    let groups = grouped(report, group_by);
+    if groups.is_empty() {
         out.push_str("No commits in this period.\n\n");
     }
-    for (date, repos) in days.iter().rev() {
-        let _ = writeln!(out, "## {date}\n");
-        for (name, entries) in repos {
-            let _ = writeln!(out, "### {name}\n");
+    for (section, subsections) in &groups {
+        let _ = writeln!(out, "## {section}\n");
+        for (subsection, entries) in subsections {
+            let _ = writeln!(out, "### {subsection}\n");
             for &(commit, mine) in entries {
                 commit_item(&mut out, commit, mine);
             }
@@ -46,11 +60,15 @@ pub fn markdown(report: &Report) -> String {
 
 /// One line per commit, `date [repo] subject`, for a standup or a chat
 /// message: no files and no status sections. Same order as the Markdown.
-pub fn short(report: &Report) -> String {
+pub fn short(report: &Report, group_by: GroupBy) -> String {
     let mut lines = Vec::new();
-    for (date, repos) in by_day(report).iter().rev() {
-        for (name, entries) in repos {
-            for &(commit, mine) in entries {
+    for (section, subsections) in grouped(report, group_by) {
+        for (subsection, entries) in subsections {
+            let (date, name) = match group_by {
+                GroupBy::Day => (section, subsection),
+                GroupBy::Repo => (subsection, section),
+            };
+            for (commit, mine) in entries {
                 let by = if mine {
                     String::new()
                 } else {
@@ -63,10 +81,9 @@ pub fn short(report: &Report) -> String {
     lines.join("\n")
 }
 
-/// Every listed commit grouped by day and then by repository, each
-/// repository's commits that day in the order they were made.
-fn by_day(report: &Report) -> BTreeMap<&str, Day<'_>> {
-    let mut days: BTreeMap<&str, Day> = BTreeMap::new();
+/// Every listed commit, grouped and ordered for display.
+fn grouped(report: &Report, group_by: GroupBy) -> Groups<'_> {
+    let mut groups: BTreeMap<&str, BTreeMap<&str, Vec<Entry>>> = BTreeMap::new();
     for repo in &report.repos {
         let entries = repo
             .commits
@@ -74,23 +91,45 @@ fn by_day(report: &Report) -> BTreeMap<&str, Day<'_>> {
             .map(|c| (c, true))
             .chain(repo.merges.iter().map(|c| (c, false)));
         for (commit, mine) in entries {
-            days.entry(commit.date.as_str())
+            let (date, name) = (commit.date.as_str(), repo.name.as_str());
+            let (section, subsection) = match group_by {
+                GroupBy::Day => (date, name),
+                GroupBy::Repo => (name, date),
+            };
+            groups
+                .entry(section)
                 .or_default()
-                .entry(repo.name.as_str())
+                .entry(subsection)
                 .or_default()
                 .push((commit, mine));
         }
     }
-    for repos in days.values_mut() {
-        for entries in repos.values_mut() {
-            // By timestamp, not the shown time, which stops at the minute.
-            // git log lists newest first, so reversing before the stable
-            // sort keeps commits made in the same second in the order made.
-            entries.reverse();
-            entries.sort_by_key(|(c, _)| c.timestamp);
-        }
+
+    let mut sections: Groups = groups
+        .into_iter()
+        .map(|(section, subsections)| {
+            let mut subsections: Vec<_> = subsections
+                .into_iter()
+                .map(|(subsection, mut entries)| {
+                    // By timestamp, not the shown time, which stops at the
+                    // minute. git log lists newest first, so reversing before
+                    // the stable sort keeps commits made in the same second
+                    // in the order made.
+                    entries.reverse();
+                    entries.sort_by_key(|(c, _)| c.timestamp);
+                    (subsection, entries)
+                })
+                .collect();
+            if group_by == GroupBy::Repo {
+                subsections.reverse(); // days, newest first
+            }
+            (section, subsections)
+        })
+        .collect();
+    if group_by == GroupBy::Day {
+        sections.reverse(); // days, newest first
     }
-    days
+    sections
 }
 
 fn header(out: &mut String, report: &Report) {
@@ -258,7 +297,7 @@ mod tests {
                 ..Default::default()
             }],
         };
-        let md = markdown(&report);
+        let md = markdown(&report, GroupBy::Day);
         let at = |s: &str| {
             md.find(s)
                 .unwrap_or_else(|| panic!("missing {s:?} in\n{md}"))
@@ -294,12 +333,57 @@ mod tests {
             ],
         };
         assert_eq!(
-            short(&report),
+            short(&report, GroupBy::Day),
             "2026-10-02 [api] early\n\
              2026-10-02 [api] merged by Bob: Merge pull request #1\n\
              2026-10-02 [api] late\n\
              2026-10-02 [web] fix: header\n\
              2026-10-01 [api] first day"
+        );
+    }
+
+    #[test]
+    fn group_by_repo_puts_each_repository_first_with_its_days_newest_first() {
+        let report = Report {
+            since: "2026-10-01".into(),
+            until: None,
+            authors: vec![],
+            repos: vec![
+                RepoReport {
+                    name: "web".into(),
+                    commits: vec![commit("2026-10-02", "10:00", "fix: header")],
+                    ..Default::default()
+                },
+                RepoReport {
+                    name: "api".into(),
+                    commits: vec![
+                        commit("2026-10-02", "18:00", "late"),
+                        commit("2026-10-02", "09:00", "early"),
+                        commit("2026-10-01", "12:00", "first day"),
+                    ],
+                    ..Default::default()
+                },
+            ],
+        };
+        let md = markdown(&report, GroupBy::Repo);
+        let at = |s: &str| {
+            md.find(s)
+                .unwrap_or_else(|| panic!("missing {s:?} in\n{md}"))
+        };
+        assert!(at("## api") < at("### 2026-10-02"));
+        assert!(at("### 2026-10-02") < at("early"));
+        assert!(at("early") < at("late"));
+        assert!(at("late") < at("### 2026-10-01"));
+        assert!(at("first day") < at("## web"));
+        assert!(at("## web") < at("fix: header"));
+        assert_eq!(md.matches("### 2026-10-02").count(), 2);
+
+        assert_eq!(
+            short(&report, GroupBy::Repo),
+            "2026-10-02 [api] early\n\
+             2026-10-02 [api] late\n\
+             2026-10-01 [api] first day\n\
+             2026-10-02 [web] fix: header"
         );
     }
 
@@ -311,7 +395,7 @@ mod tests {
             authors: vec![],
             repos: vec![],
         };
-        assert_eq!(short(&report), "");
+        assert_eq!(short(&report, GroupBy::Day), "");
     }
 
     #[test]
@@ -348,7 +432,7 @@ mod tests {
                 },
             ],
         };
-        let md = markdown(&report);
+        let md = markdown(&report, GroupBy::Day);
         assert!(md.contains("- Authors: ada@example.com"));
         assert!(md.contains("### web — `main...origin/main [ahead 2]`"));
         assert!(md.contains("- `M` src/app.ts"));

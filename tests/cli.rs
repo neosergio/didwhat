@@ -223,6 +223,20 @@ fn short_output_is_one_line_per_commit() {
 }
 
 #[test]
+fn group_by_repo_lists_each_repository_with_its_days() {
+    let sandbox = sample();
+    let md = sandbox.didwhat(&["--since", "2026-01-01", "--merges", "--group-by", "repo"]);
+    let at = |s: &str| {
+        md.find(s)
+            .unwrap_or_else(|| panic!("missing {s:?} in\n{md}"))
+    };
+    assert!(at("## api") < at("### 2026-03-03"));
+    assert!(at("feat: invoice history") < at("### 2026-03-02"));
+    assert!(at("feat: parse invoices") < at("## clients/web"));
+    assert!(at("## clients/web") < at("merged by Bob: Merge branch 'feature'"));
+}
+
+#[test]
 fn short_and_json_cannot_be_combined() {
     let sandbox = sample();
     let err = sandbox.didwhat_fails(&["--short", "--json"]);

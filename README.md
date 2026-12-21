@@ -122,6 +122,13 @@ time cover the whole day at both ends:
 didwhat --since 2026-09-01 --until 2026-09-30 ~/code/client -o september.md
 ```
 
+What you did in each project this month: one section per repository, with
+its days inside, instead of one section per day:
+
+```
+didwhat --group-by repo --since 2026-10-01 ~/code
+```
+
 Several folders in one report, for example two clients:
 
 ```
@@ -195,6 +202,7 @@ didwhat --json ~/code \
 | `--format` | `markdown`, `json` or `short`. Default: `markdown` |
 | `--short` | Same as `--format=short`: one line per commit, `date [repo] subject`. Warnings go to stderr |
 | `--json` | Same as `--format=json` |
+| `--group-by` | `day` (each day, then its repositories) or `repo` (each repository, then its days), for Markdown and `--short`. The JSON is always per repository. Default: `day` |
 | `-o, --output` | Write to a file instead of printing |
 | `--max-files` | Files listed per commit; `0` leaves them out. Default: 8 |
 | `--merges` | Also list other people's merges, and your own merges that only bring another branch in |
