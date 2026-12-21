@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::thread;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 use didwhat::report::{self, Options, Report};
 use didwhat::{discover, git, render};
@@ -40,8 +40,17 @@ struct Cli {
     #[arg(long, default_value_t = 3)]
     depth: usize,
 
-    /// Print JSON instead of Markdown
-    #[arg(long)]
+    /// What to print: the Markdown report, JSON, or one line per commit
+    #[arg(long, value_enum, default_value_t = Format::Markdown)]
+    format: Format,
+
+    /// Short for --format=short: one line per commit, `date [repo] subject`,
+    /// for a standup or a chat message
+    #[arg(long, conflicts_with_all = ["format", "json"])]
+    short: bool,
+
+    /// Short for --format=json
+    #[arg(long, conflicts_with = "format")]
     json: bool,
 
     /// Write the report to this file instead of printing it
@@ -62,8 +71,22 @@ struct Cli {
     no_status: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum Format {
+    Markdown,
+    Json,
+    Short,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let format = if cli.short {
+        Format::Short
+    } else if cli.json {
+        Format::Json
+    } else {
+        cli.format
+    };
 
     if !git::is_available() {
         eprintln!("didwhat: git was not found on PATH");
@@ -106,7 +129,8 @@ fn main() -> ExitCode {
         authors: cli.authors.clone(),
         fetch: cli.fetch,
         merges: cli.merges,
-        status: !cli.no_status,
+        // The short format has no status sections, so don't read status.
+        status: !cli.no_status && format != Format::Short,
         max_files: cli.max_files,
     };
 
@@ -144,10 +168,23 @@ fn main() -> ExitCode {
         authors: cli.authors,
         repos: reports,
     };
-    let text = if cli.json {
-        render::json(&report)
-    } else {
-        render::markdown(&report)
+    let text = match format {
+        Format::Markdown => render::markdown(&report),
+        Format::Json => render::json(&report),
+        Format::Short => {
+            // The other formats carry warnings in the report; here they would
+            // be lost, so they go to stderr with the progress line.
+            for repo in &report.repos {
+                for warning in &repo.warnings {
+                    eprintln!("didwhat: {}: {warning}", repo.name);
+                }
+            }
+            let text = render::short(&report);
+            if text.is_empty() {
+                eprintln!("didwhat: no commits in this period");
+            }
+            text
+        }
     };
 
     match cli.output {
@@ -158,6 +195,7 @@ fn main() -> ExitCode {
             }
             eprintln!("didwhat: report written to {}", path.display());
         }
+        None if text.is_empty() => {}
         None => println!("{text}"),
     }
     ExitCode::SUCCESS

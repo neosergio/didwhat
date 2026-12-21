@@ -103,10 +103,16 @@ The last seven days, in every repository under the current folder:
 didwhat
 ```
 
-Yesterday, for a standup:
+Yesterday, for a standup or a chat message: one line per commit,
+`date [repo] subject`, without files or the uncommitted and unpushed work:
 
 ```
-didwhat --since yesterday --until yesterday ~/code
+didwhat --short --since yesterday --until yesterday ~/code
+```
+
+```
+2026-10-14 [risk-engine] feat: record when an invoice enters and leaves scope
+2026-10-14 [web] fix: keep the worklist view when coming back from an invoice
 ```
 
 A closed period, saved to a file for a timesheet or a worklog. Dates without a
@@ -169,13 +175,6 @@ didwhat --json --since 2026-10-01 ~/code \
   | jq -r '.repos[] | select(.commits | length > 0) | "\(.name): \(.commits | length)"'
 ```
 
-One line per commit, ready to paste into a standup:
-
-```sh
-didwhat --json --since 2026-10-15 ~/code \
-  | jq -r '.repos[] | .name as $repo | .commits[] | "\(.date) [\($repo)] \(.subject)"'
-```
-
 Repositories with work that has not left the machine:
 
 ```sh
@@ -193,7 +192,9 @@ didwhat --json ~/code \
 | `-a, --author` | Who counts as you; repeatable |
 | `-f, --fetch` | `git fetch --all` every repository first. Never prompts for credentials: a fetch that needs them is reported as a warning |
 | `--depth` | Folder levels to search for repositories. Default: 3 |
-| `--json` | JSON instead of Markdown |
+| `--format` | `markdown`, `json` or `short`. Default: `markdown` |
+| `--short` | Same as `--format=short`: one line per commit, `date [repo] subject`. Warnings go to stderr |
+| `--json` | Same as `--format=json` |
 | `-o, --output` | Write to a file instead of printing |
 | `--max-files` | Files listed per commit; `0` leaves them out. Default: 8 |
 | `--merges` | Also list other people's merges, and your own merges that only bring another branch in |

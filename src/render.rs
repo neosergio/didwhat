@@ -20,6 +20,52 @@ pub fn markdown(report: &Report) -> String {
     let mut out = String::new();
     header(&mut out, report);
 
+    let days = by_day(report);
+    if days.is_empty() {
+        out.push_str("No commits in this period.\n\n");
+    }
+    for (date, repos) in days.iter().rev() {
+        let _ = writeln!(out, "## {date}\n");
+        for (name, entries) in repos {
+            let _ = writeln!(out, "### {name}\n");
+            for &(commit, mine) in entries {
+                commit_item(&mut out, commit, mine);
+            }
+            out.push('\n');
+        }
+    }
+
+    pending(&mut out, report);
+    quiet(&mut out, report);
+    warnings(&mut out, report);
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    out
+}
+
+/// One line per commit, `date [repo] subject`, for a standup or a chat
+/// message: no files and no status sections. Same order as the Markdown.
+pub fn short(report: &Report) -> String {
+    let mut lines = Vec::new();
+    for (date, repos) in by_day(report).iter().rev() {
+        for (name, entries) in repos {
+            for &(commit, mine) in entries {
+                let by = if mine {
+                    String::new()
+                } else {
+                    format!("merged by {}: ", commit.author_name)
+                };
+                lines.push(format!("{date} [{name}] {by}{}", commit.subject));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// Every listed commit grouped by day and then by repository, each
+/// repository's commits that day in the order they were made.
+fn by_day(report: &Report) -> BTreeMap<&str, Day<'_>> {
     let mut days: BTreeMap<&str, Day> = BTreeMap::new();
     for repo in &report.repos {
         let entries = repo
@@ -35,30 +81,16 @@ pub fn markdown(report: &Report) -> String {
                 .push((commit, mine));
         }
     }
-
-    if days.is_empty() {
-        out.push_str("No commits in this period.\n\n");
-    }
-    for (date, repos) in days.iter().rev() {
-        let _ = writeln!(out, "## {date}\n");
-        for (name, entries) in repos {
-            let _ = writeln!(out, "### {name}\n");
-            let mut entries = entries.clone();
-            entries.sort_by(|a, b| a.0.time.cmp(&b.0.time));
-            for (commit, mine) in entries {
-                commit_item(&mut out, commit, mine);
-            }
-            out.push('\n');
+    for repos in days.values_mut() {
+        for entries in repos.values_mut() {
+            // By timestamp, not the shown time, which stops at the minute.
+            // git log lists newest first, so reversing before the stable
+            // sort keeps commits made in the same second in the order made.
+            entries.reverse();
+            entries.sort_by_key(|(c, _)| c.timestamp);
         }
     }
-
-    pending(&mut out, report);
-    quiet(&mut out, report);
-    warnings(&mut out, report);
-    while out.ends_with("\n\n") {
-        out.pop();
-    }
-    out
+    days
 }
 
 fn header(out: &mut String, report: &Report) {
@@ -198,6 +230,11 @@ mod tests {
             short: "abc1234".into(),
             date: date.into(),
             time: time.into(),
+            // Not a real Unix time, but in the same order as date and time.
+            timestamp: format!("{date}{time}")
+                .replace(['-', ':'], "")
+                .parse()
+                .unwrap(),
             author_name: "Bob".into(),
             subject: subject.into(),
             ..Default::default()
@@ -229,6 +266,52 @@ mod tests {
         assert!(at("## 2026-10-02") < at("## 2026-10-01"));
         assert!(at("early") < at("merged by Bob: Merge pull request #1"));
         assert!(at("Merge pull request #1") < at("late"));
+    }
+
+    #[test]
+    fn short_is_one_line_per_commit_in_the_markdown_order() {
+        let report = Report {
+            since: "2026-10-01".into(),
+            until: None,
+            authors: vec![],
+            repos: vec![
+                RepoReport {
+                    name: "web".into(),
+                    commits: vec![commit("2026-10-02", "10:00", "fix: header")],
+                    uncommitted: vec!["?? notes.md".into()],
+                    ..Default::default()
+                },
+                RepoReport {
+                    name: "api".into(),
+                    commits: vec![
+                        commit("2026-10-02", "18:00", "late"),
+                        commit("2026-10-02", "09:00", "early"),
+                        commit("2026-10-01", "12:00", "first day"),
+                    ],
+                    merges: vec![commit("2026-10-02", "12:00", "Merge pull request #1")],
+                    ..Default::default()
+                },
+            ],
+        };
+        assert_eq!(
+            short(&report),
+            "2026-10-02 [api] early\n\
+             2026-10-02 [api] merged by Bob: Merge pull request #1\n\
+             2026-10-02 [api] late\n\
+             2026-10-02 [web] fix: header\n\
+             2026-10-01 [api] first day"
+        );
+    }
+
+    #[test]
+    fn short_is_empty_without_commits() {
+        let report = Report {
+            since: "2026-10-01".into(),
+            until: None,
+            authors: vec![],
+            repos: vec![],
+        };
+        assert_eq!(short(&report), "");
     }
 
     #[test]

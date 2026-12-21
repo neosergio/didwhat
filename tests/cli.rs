@@ -207,6 +207,29 @@ fn json_report_carries_every_field() {
 }
 
 #[test]
+fn short_output_is_one_line_per_commit() {
+    let sandbox = sample();
+    let expected = "2026-03-03 [api] feat: invoice history\n\
+                    2026-03-03 [clients/web] merged by Bob: Merge branch 'feature'\n\
+                    2026-03-02 [api] feat: parse invoices\n";
+    assert_eq!(
+        sandbox.didwhat(&["--since", "2026-01-01", "--merges", "--short"]),
+        expected
+    );
+    assert_eq!(
+        sandbox.didwhat(&["--since", "2026-01-01", "--merges", "--format=short"]),
+        expected
+    );
+}
+
+#[test]
+fn short_and_json_cannot_be_combined() {
+    let sandbox = sample();
+    let err = sandbox.didwhat_fails(&["--short", "--json"]);
+    assert!(err.contains("cannot be used with"), "{err}");
+}
+
+#[test]
 fn writes_the_report_to_a_file() {
     let sandbox = sample();
     let stdout = sandbox.didwhat(&["--since", "2026-01-01", "--output", "report.md"]);
