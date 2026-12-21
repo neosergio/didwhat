@@ -5,6 +5,7 @@ edition = "2021"
 description = "What did I do? Your commits across every git repo under a folder, grouped by day."
 license = "MIT"
 repository = "https://github.com/neosergio/didwhat"
+homepage = "https://github.com/neosergio/didwhat"
 readme = "README.md"
 keywords = ["git", "cli", "worklog", "standup", "report"]
 categories = ["command-line-utilities", "development-tools"]

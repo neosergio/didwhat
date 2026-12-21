@@ -216,7 +216,13 @@ Windows (PowerShell):
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/neosergio/didwhat/releases/latest/download/didwhat-installer.ps1 | iex"
 ```
 
-macOS and Linux:
+macOS and Linux, with Homebrew:
+
+```sh
+brew install neosergio/tap/didwhat
+```
+
+or with the installer script:
 
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/neosergio/didwhat/releases/latest/download/didwhat-installer.sh | sh
@@ -230,7 +236,7 @@ where running an installer script is not allowed.
 From source, with a Rust toolchain:
 
 ```
-cargo install --git https://github.com/neosergio/didwhat
+cargo install didwhat
 ```
 
 ## License
